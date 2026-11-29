@@ -7,6 +7,12 @@
   let amount = $state(5);
   let src = $state<string | null>(null);
   let notFound = $state(false);
+  // the QR is shown before the photo finishes uploading: retry for a minute before giving up
+  let tries = 0;
+  function retry() {
+    if (tries++ >= 20) return (notFound = true);
+    setTimeout(() => (src = src!.split('?')[0] + '?r=' + tries), 3000);
+  }
   let visible = $state(false);
 
   const waCaption = `${sponsor ? `Presented by ${sponsor}. ` : ''}${skin?.caption ?? 'Group photo with dururu of @nkob.official, by @creka_community.'}`;
@@ -186,7 +192,7 @@
     <p>No photo found for that id.</p>
   {:else}
     <div class="photo" class:show={visible}>
-      <img bind:this={img} {src} alt="Captured" onload={sizeDoodle} onerror={() => (notFound = true)} />
+      <img bind:this={img} {src} alt="Captured" onload={sizeDoodle} onerror={retry} />
       <canvas
         bind:this={doodle}
         onpointerdown={down}
