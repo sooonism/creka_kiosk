@@ -3,15 +3,21 @@
   import QRCode from "qrcode";
   import CamWithMe from "./CamWithMe.svelte";
   import { openKioskLink, dayMYT, hourMYT } from "../lib/kioskLink";
-  import { DEFAULT_DESIGN, type Design } from "../lib/design";
+  import { DEFAULT_CAPTIONS, DEFAULT_DESIGN, type Design, type Place } from "../lib/design";
 
   let { src }: { src: string } = $props();
   let faceDetected = $state(false);
   let faceOnRight = $state(false);
+  let faceCount = $state(0);
   // livecam nkob cycles to the next image each time he switches sides; the list and the bg come from
   // /api/design (edited on /demo/camwithnkob/designer), the shipped images are the fallback when it's unreachable
   let nkobPoses = $state(DEFAULT_DESIGN.poses);
   let bgUrl = $state(DEFAULT_DESIGN.bg);
+  // designer's idle covers, alert (wake-up) cover and per-state positions (see /demo/camwithnkob/designer)
+  let idlePoses = $state<string[]>(DEFAULT_DESIGN.idle);
+  let alertCfg = $state(DEFAULT_DESIGN.alert);
+  let place = $state<Design["place"]>(undefined);
+  let customCaptions = $state<string[]>([]);
   let poseIdx = $state(0);
   const COVER_IMG = {
     idle: "/img/demo/camwithnkob/sleep_a.svg",
@@ -45,8 +51,15 @@
   };
   const onFaceSize = (w: number) => (faceW = w);
   let side = $derived(faceOnRight ? -1 : 1);
-  let translateX = $derived(side * (nkobIn ? pose.x : 500));
-  let rotate = $derived(side * pose.r);
+  // the designer's position for the current detection state; only on a live kiosk (debug keeps the sliders)
+  let spot = $derived<Place | null>(
+    place && mode === "actual" ? place[faceCount > 1 ? "multi" : faceOnRight ? "right" : "left"] : null
+  );
+  // out of frame it waits on the side it will slide in from
+  let translateX = $derived(spot ? (nkobIn ? spot.x : spot.x < 0 ? -500 : 500) : side * (nkobIn ? pose.x : 500));
+  let rotate = $derived(spot ? spot.r : side * pose.r);
+  let tY = $derived(spot ? spot.y : pose.y);
+  let tScale = $derived(spot ? spot.s : pose.s);
 
   let flashOpacity = $state(0);
   let flashTransitioning = $state(false);
@@ -107,7 +120,12 @@
     nkobPoses = d.poses;
     bgUrl = d.bg;
     poseIdx = 0;
-    warmUp([...d.poses, d.bg]);
+    idlePoses = d.idle ?? [];
+    alertCfg = d.alert ?? alertCfg;
+    place = d.place;
+    customCaptions = d.captions ?? [];
+    caption = pickCaption();
+    warmUp([...d.poses, d.bg, ...idlePoses, ...(alertCfg.img ? [alertCfg.img] : [])]);
   });
   $effect(() => {
     document.documentElement.style.setProperty("--nkob-bg", `url("${bgUrl}")`);
@@ -230,6 +248,21 @@
       idleShow = false;
     };
   });
+
+  // cover image: the alert pose while waking/greeting, else the idle poses, rotating when there are several
+  let idleIdx = $state(0);
+  $effect(() => {
+    if (stage !== "idle" || idlePoses.length < 2) return;
+    const t = setInterval(() => (idleIdx = (idleIdx + 1) % idlePoses.length), 6000);
+    return () => clearInterval(t);
+  });
+  let coverSrc = $derived(
+    stage === "waking" || stage === "greet"
+      ? alertCfg.img || COVER_IMG[stage]
+      : idlePoses.length
+        ? idlePoses[idleIdx % idlePoses.length]
+        : COVER_IMG.idle
+  );
 
   let stageTimer: any = null;
   let countTimer: any = null;
@@ -403,20 +436,12 @@
     saveCapture(blob, capturedSrc);
   }
 
-  const CAPTIONS = [
-    "Stay weird. Stay wonderful.",
-    "Be yourself. That’s your superpower.",
-    "Small moments, big smiles.",
-    "Don’t forget to enjoy the little things.",
-    "You are someone’s favourite human.",
-    "Today? Just chill.",
-    "Too cool to be serious.",
-    "I’m here for the good vibes.",
-    "Low battery, high happiness.",
-    "Life is weird. Let’s enjoy it.",
-  ];
   // the preview shows the caption the next photo will get; re-rolled after every shot
-  const pickCaption = (prev = "") => CAPTIONS.filter((c) => c !== prev)[Math.floor(Math.random() * (CAPTIONS.length - 1))];
+  const pickCaption = (prev = "") => {
+    const all = customCaptions.length ? customCaptions : DEFAULT_CAPTIONS;
+    const pool = all.length > 1 ? all.filter((c) => c !== prev) : all; // never the same twice in a row, unless there is only one
+    return pool[Math.floor(Math.random() * pool.length)];
+  };
   let caption = $state(pickCaption());
 
   // Bakes the white polaroid border + caption into a fixed
@@ -492,7 +517,7 @@
     lowPower={stage === "idle" && mode !== "debug"}
     {sharpness}
     paint={stage === "reveal" || stage === "countdown" || stage === "snapped" || mode === "debug"}
-    onFaceCount={(count) => (faceDetected = count > 0)}
+    onFaceCount={(count) => ((faceDetected = count > 0), (faceCount = count))}
     onFacePosition={(x, both) => {
       if (!both) faceOnRight = x > 0.5; // people on both sides: stay on the current side
     }}
@@ -506,7 +531,7 @@
       bind:this={nkobEl}
       src={nkobPoses[poseIdx]}
       alt="Nkob"
-      style="transform: translateX({translateX}%) translateY({pose.y}%) rotate({rotate}deg) scale({pose.s});"
+      style="transform: translateX({translateX}%) translateY({tY}%) rotate({rotate}deg) scale({tScale});"
     />
   </div>
 </div>
@@ -514,10 +539,10 @@
 <div class="cover" class:out={stage !== "idle" && stage !== "waking" && stage !== "greet"}>
   <img
     class="cover-nkob"
-    src={COVER_IMG[stage as "idle" | "waking" | "greet"] ?? COVER_IMG.idle}
+    src={coverSrc}
     alt="Nkob"
   />
-  <div class="cover-text">{stage === "greet" ? "hello!" : stage === "waking" ? "waking up..." : "idling..."}</div>
+  <div class="cover-text">{stage === "greet" || stage === "waking" ? (alertCfg.img ? alertCfg.message : stage === "greet" ? "hello!" : "waking up...") : "idling..."}</div>
 </div>
 
 <div class="idle-shots" class:show={idleShow}>
