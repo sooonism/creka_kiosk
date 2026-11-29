@@ -3,6 +3,7 @@ export const prerender = false;
 import type { APIRoute } from 'astro';
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { newCaptureId, validCaptureId } from '../../lib/capture-id';
 import { CAPTURES_ROOT, backend, capturesDir, validId } from '../../lib/kiosks';
 
 const json = (body: unknown, status = 200) =>
@@ -14,15 +15,14 @@ export const POST: APIRoute = async ({ request, url }) => {
   const event = url.searchParams.get('event'); // event photos live in their own folder, not the shared photobooth one
   if (event && !validId(event)) return json({ error: 'Bad event' }, 400);
 
-  const { image, meta } = await request.json();
+  const { image, meta, id: given } = await request.json();
   const match = typeof image === 'string' && image.match(/^data:image\/png;base64,(.+)$/);
   if (!match) return json({ error: 'Expected a data:image/png;base64 URL' }, 400);
 
   // <kiosk>/<YYYY-MM-DD>/<uuid>.png; the id is '<date>/<uuid>' so every consumer's `${kioskDir}${id}.png` still resolves
-  const date = new Date().toLocaleDateString('sv', { timeZone: 'Asia/Kuala_Lumpur' });
-  const dir = path.join(capturesDir(kiosk, event), date);
-  await mkdir(dir, { recursive: true });
-  const id = `${date}/${crypto.randomUUID()}`;
+  // the id was reserved at countdown start (/api/reserve-capture) so the kiosk's QR already shows it
+  const id = validCaptureId(given) ? given : newCaptureId();
+  await mkdir(path.join(capturesDir(kiosk, event), id.split('/')[0]), { recursive: true });
   await writeFile(path.join(capturesDir(kiosk, event), `${id}.png`), Buffer.from(match[1], 'base64'));
   // one json line per photo; lives in the persisted captures mount (so it is also served statically)
   // small jpeg for the idle slideshow / recent strip, so they don't decode full pngs. Best effort.

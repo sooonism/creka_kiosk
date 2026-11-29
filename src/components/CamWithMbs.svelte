@@ -2,6 +2,8 @@
   import { onMount, onDestroy } from "svelte";
   import { fly } from "svelte/transition";
   import QRCode from "qrcode";
+  import { newCaptureId } from "../lib/capture-id";
+  import { preload } from "../lib/preload";
   import CamWithMe from "./CamWithMe.svelte";
   import { openKioskLink, dayMYT, hourMYT } from "../lib/kioskLink";
 
@@ -217,19 +219,24 @@
     let t: any;
     const wait = (ms: number) => new Promise((r) => (t = setTimeout(r, ms)));
     (async () => {
-      const ids: string[] = await fetch("/api/captures" + location.search + EVENT_Q).then((r) => r.json()).catch(() => []);
+      let ids: string[] = [];
+      while (alive && !ids.length) {
+        ids = await fetch("/api/captures" + location.search + EVENT_Q).then((r) => r.json()).catch(() => []);
+        if (!ids.length) await wait(15000); // slow or empty: try again instead of staying blank until the next wake-up
+      }
       const shown = (id: string) => idleShots.some((s) => s?.src.includes(id));
-      const swap = (k: number) => {
+      const swap = async (k: number) => {
         const fresh = ids.filter((id) => !shown(id));
         const id = (fresh.length ? fresh : ids)[Math.floor(Math.random() * (fresh.length || ids.length))];
-        idleShots[k] = { src: `/captures/demo/camwithnkob/_events/mbs/${kioskDir}${id}.thumb.jpg`, r: rand(-8, 8) };
+        // only slide it in once it has loaded, so a slow connection never shows a blank polaroid
+        const src = await preload(`/captures/demo/camwithnkob/_events/mbs/${kioskDir}${id}.thumb.jpg`);
+        if (alive && src) idleShots[k] = { src, r: rand(-8, 8) };
       };
       while (alive && ids.length) {
         // bottom and top slot k change together, 600ms apart
         for (const k of [0, 1, 2]) {
           if (!alive) return;
-          swap(k);
-          swap(k + 3);
+          await Promise.all([swap(k), swap(k + 3)]);
           await wait(600);
         }
         await wait(3500);
@@ -264,6 +271,8 @@
       stageTimer = setTimeout(() => setStage("countdown"), 3000); // 1s overlay slide + 2s pause
     } else if (next === "countdown") {
       count = 5;
+      // reserve the photo link now so its QR needs nothing from the network once the shot is taken; offline -> mint locally
+      reserved = fetch("/api/reserve-capture", { method: "POST" }).then((r) => r.json()).then((d) => d.id as string).catch(newCaptureId);
       countTimer = setInterval(() => {
         if (--count <= 0) setStage("snapped");
       }, 1000);
@@ -485,24 +494,28 @@
   const kioskQuery = (kiosk ? `&kiosk=${kiosk}` : "") + "&event=mbs";
   const EVENT_Q = typeof location !== "undefined" && location.search ? "&event=mbs" : "?event=mbs"; // MBS photos are kept apart from the Nkob ones
 
+  let reserved: Promise<string> = Promise.resolve(newCaptureId());
+
   async function saveCapture(blob: Blob, image: string) {
-    savedPhotoId = null;
+    // the id was reserved at countdown start, so the QR appears at once; the upload (slow on a bad connection) finishes in the background
+    const id = await reserved;
+    reserved = Promise.resolve(newCaptureId()); // a capture with no countdown (debug) never reuses this id
+    savedPhotoId = id;
+    QRCode.toDataURL(`${location.origin}${photoPath}?id=${id}${kioskQuery}&s=qr`, { margin: 1, width: 400 }).then((qr) => {
+      const shot = recentShots.find((s) => s.src === image);
+      if (shot) shot.qr = qr;
+    });
     const dataUrl = await new Promise<string>((res) => {
       const r = new FileReader();
       r.onload = () => res(r.result as string);
       r.readAsDataURL(blob);
     });
-    const res = await fetch("/api/save-capture" + location.search + EVENT_Q, {
+    // ponytail: no retry; a failed upload leaves a QR to a missing photo. Queue + retry if connections drop for long
+    await fetch("/api/save-capture" + location.search + EVENT_Q, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image: dataUrl, meta: { pose: poseIdx } }),
-    });
-    if (!res.ok) return;
-    const { id } = await res.json();
-    savedPhotoId = id;
-    const qr = await QRCode.toDataURL(`${location.origin}${photoPath}?id=${id}${kioskQuery}&s=qr`, { margin: 1, width: 400 });
-    const shot = recentShots.find((s) => s.src === image);
-    if (shot) shot.qr = qr;
+      body: JSON.stringify({ image: dataUrl, meta: { pose: poseIdx }, id }),
+    }).catch(() => {});
   }
 </script>
 

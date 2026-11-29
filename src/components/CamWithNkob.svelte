@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
   import QRCode from "qrcode";
+  import { newCaptureId } from "../lib/capture-id";
+  import { preload } from "../lib/preload";
   import CamWithMe from "./CamWithMe.svelte";
   import { openKioskLink, dayMYT, hourMYT } from "../lib/kioskLink";
   import { DEFAULT_CAPTIONS, DEFAULT_DESIGN, type Design, type Place } from "../lib/design";
@@ -229,12 +231,18 @@
     let t: any;
     const wait = (ms: number) => new Promise((r) => (t = setTimeout(r, ms)));
     (async () => {
-      const ids: string[] = await fetch("/api/captures" + location.search).then((r) => r.json()).catch(() => []);
+      let ids: string[] = [];
+      while (alive && !ids.length) {
+        ids = await fetch("/api/captures" + location.search).then((r) => r.json()).catch(() => []);
+        if (!ids.length) await wait(15000); // slow or empty: try again instead of staying blank until the next wake-up
+      }
       while (alive && ids.length) {
-        idleShots = [...ids]
-          .sort(() => Math.random() - 0.5)
-          .slice(0, 6)
-          .map((id) => ({ src: `/captures/demo/camwithnkob/${kioskDir}${id}.thumb.jpg`, r: rand(-8, 8) }));
+        // fade in only once all of them have loaded, so a slow connection never shows blank polaroids
+        const loaded = await Promise.all(
+          [...ids].sort(() => Math.random() - 0.5).slice(0, 6).map((id) => preload(`/captures/demo/camwithnkob/${kioskDir}${id}.thumb.jpg`))
+        );
+        if (!alive) return;
+        idleShots = loaded.filter((s) => s).map((src) => ({ src: src!, r: rand(-8, 8) }));
         await wait(100); // let the new images mount at opacity 0 so the fade-in runs
         idleShow = true;
         await wait(4000);
@@ -286,6 +294,8 @@
       stageTimer = setTimeout(() => setStage("countdown"), 3000); // 1s overlay slide + 2s pause
     } else if (next === "countdown") {
       count = 5;
+      // reserve the photo link now so its QR needs nothing from the network once the shot is taken; offline -> mint locally
+      reserved = fetch("/api/reserve-capture", { method: "POST" }).then((r) => r.json()).then((d) => d.id as string).catch(newCaptureId);
       countTimer = setInterval(() => {
         if (--count <= 0) setStage("snapped");
       }, 1000);
@@ -487,24 +497,28 @@
   const kioskDir = kiosk ? `${kiosk}/` : "";
   const kioskQuery = kiosk ? `&kiosk=${kiosk}` : "";
 
+  let reserved: Promise<string> = Promise.resolve(newCaptureId());
+
   async function saveCapture(blob: Blob, image: string) {
-    savedPhotoId = null;
+    // the id was reserved at countdown start, so the QR appears at once; the upload (slow on a bad connection) finishes in the background
+    const id = await reserved;
+    reserved = Promise.resolve(newCaptureId()); // a capture with no countdown (debug) never reuses this id
+    savedPhotoId = id;
+    QRCode.toDataURL(`${location.origin}/photo?id=${id}${kioskQuery}&s=qr`, { margin: 1, width: 400 }).then((qr) => {
+      const shot = recentShots.find((s) => s.src === image);
+      if (shot) shot.qr = qr;
+    });
     const dataUrl = await new Promise<string>((res) => {
       const r = new FileReader();
       r.onload = () => res(r.result as string);
       r.readAsDataURL(blob);
     });
-    const res = await fetch("/api/save-capture" + location.search, {
+    // ponytail: no retry; a failed upload leaves a QR to a missing photo. Queue + retry if connections drop for long
+    await fetch("/api/save-capture" + location.search, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image: dataUrl, meta: { pose: poseIdx } }),
-    });
-    if (!res.ok) return;
-    const { id } = await res.json();
-    savedPhotoId = id;
-    const qr = await QRCode.toDataURL(`${location.origin}/photo?id=${id}${kioskQuery}&s=qr`, { margin: 1, width: 400 });
-    const shot = recentShots.find((s) => s.src === image);
-    if (shot) shot.qr = qr;
+      body: JSON.stringify({ image: dataUrl, meta: { pose: poseIdx }, id }),
+    }).catch(() => {});
   }
 </script>
 
