@@ -1,34 +1,14 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import type { AstroCookies } from 'astro';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { CAPTURES_ROOT } from './kiosks.ts';
+import { ADMIN_COOKIE, CAPTURES_ROOT, backend } from './kiosks.ts';
 import { DEFAULT_DESIGN, type Design } from './design.ts';
 
-// Designer login: the Creka OTP proves the email, DESIGNERS says who may edit. The session is a
-// stateless HMAC cookie, so it needs DESIGNER_SECRET (any long random string); without it nobody can sign in.
-const DESIGNERS = ['sooonism@gmail.com', 'boonelee@gmail.com'];
-export const DESIGNER_COOKIE = 'creka_designer';
-const DAY = 24 * 3600 * 1000;
-const secret = () => process.env.DESIGNER_SECRET ?? '';
-const sign = (s: string) => createHmac('sha256', secret()).update(s).digest('base64url');
-
-export const isDesignerEmail = (email: string) =>
-  DESIGNERS.includes(email.trim().toLowerCase());
-
-export const makeSession = (email: string) => {
-  const p = `${email.toLowerCase()}|${Date.now() + 7 * DAY}`;
-  return `${Buffer.from(p).toString('base64url')}.${sign(p)}`;
-};
-
-// the signed email if the cookie is valid, unexpired and the email is still on the list
-export function sessionEmail(cookie?: string): string | null {
-  if (!secret() || !cookie) return null;
-  const [body, sig = ''] = cookie.split('.');
-  const p = Buffer.from(body, 'base64url').toString();
-  const good = Buffer.from(sign(p)), got = Buffer.from(sig);
-  if (good.length !== got.length || !timingSafeEqual(good, got)) return null;
-  const [email, exp] = p.split('|');
-  return Number(exp) > Date.now() && isDesignerEmail(email) ? email : null;
+// Designer login = the dashboard admin login: the Creka OTP token in the creka_admin cookie, checked by the backend on every call.
+// Any backend admin may edit the design.
+export async function isDesigner(cookies: AstroCookies): Promise<boolean> {
+  const token = cookies.get(ADMIN_COOKIE)?.value;
+  return !!token && (await backend('/kiosks', {}, token).catch(() => null))?.ok === true;
 }
 
 // uploads sit in the persisted captures mount, so they survive redeploys and the node server serves them statically.

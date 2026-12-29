@@ -3,7 +3,7 @@ export const prerender = false;
 import type { APIRoute } from 'astro';
 import { unlink, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { DESIGNER_COOKIE, DESIGN_DIR, DESIGN_URL, readDesign, sessionEmail, writeDesign } from '../../lib/designer';
+import { DESIGN_DIR, DESIGN_URL, isDesigner, readDesign, writeDesign } from '../../lib/designer';
 import { DEFAULT_DESIGN, DEFAULT_PLACE, type Place, type PlaceKey } from '../../lib/design';
 
 const json = (body: unknown, status = 200) =>
@@ -21,7 +21,7 @@ export const GET: APIRoute = async () => json(await readDesign());
 
 // designer only. POST multipart {kind: bg|pose|idle|alert, file}: bg and alert replace, pose and idle append.
 export const POST: APIRoute = async ({ request, cookies }) => {
-  if (!sessionEmail(cookies.get(DESIGNER_COOKIE)?.value)) return json({ error: 'sign in required' }, 401);
+  if (!(await isDesigner(cookies))) return json({ error: 'sign in required' }, 401);
   const form = await request.formData();
   const kind = form.get('kind'), file = form.get('file');
   const ext = file instanceof File ? EXT[file.type] : undefined;
@@ -47,7 +47,7 @@ const num = (v: unknown, min: number, max: number, fallback: number) => (Number.
 
 // designer only. JSON {message?: string, captions?: string[], place?: {left,right,multi: {x,y,r,s}}}: the alert text and nkob's positions
 export const PUT: APIRoute = async ({ request, cookies }) => {
-  if (!sessionEmail(cookies.get(DESIGNER_COOKIE)?.value)) return json({ error: 'sign in required' }, 401);
+  if (!(await isDesigner(cookies))) return json({ error: 'sign in required' }, 401);
   const body = await request.json().catch(() => ({}));
   const design = await readDesign();
   if (typeof body.message === 'string') design.alert = { ...design.alert, message: body.message.slice(0, 120) };
@@ -68,7 +68,7 @@ export const PUT: APIRoute = async ({ request, cookies }) => {
 
 // ?kind=bg|alert|place resets to the shipped one; ?kind=idle|pose&url=<url> removes that image (poses keep at least 2, idle may go to 0 = shipped)
 export const DELETE: APIRoute = async ({ cookies, url }) => {
-  if (!sessionEmail(cookies.get(DESIGNER_COOKIE)?.value)) return json({ error: 'sign in required' }, 401);
+  if (!(await isDesigner(cookies))) return json({ error: 'sign in required' }, 401);
   const design = await readDesign();
   let target = url.searchParams.get('url') ?? '';
   const kind = url.searchParams.get('kind');
