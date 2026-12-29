@@ -233,13 +233,13 @@
     (async () => {
       let ids: string[] = [];
       while (alive && !ids.length) {
-        ids = await fetch("/api/captures" + location.search).then((r) => r.json()).catch(() => []);
+        ids = await fetch("/api/captures" + location.search + EVENT_Q).then((r) => r.json()).catch(() => []);
         if (!ids.length) await wait(15000); // slow or empty: try again instead of staying blank until the next wake-up
       }
       while (alive && ids.length) {
         // fade in only once all of them have loaded, so a slow connection never shows blank polaroids
         const loaded = await Promise.all(
-          [...ids].sort(() => Math.random() - 0.5).slice(0, 6).map((id) => preload(`/captures/demo/camwithnkob/${kioskDir}${id}.thumb.jpg`))
+          [...ids].sort(() => Math.random() - 0.5).slice(0, 6).map((id) => preload(`/captures/demo/camwithnkob/_events/${EVENT}/${kioskDir}${id}.thumb.jpg`))
         );
         if (!alive) return;
         idleShots = loaded.filter((s) => s).map((src) => ({ src: src!, r: rand(-8, 8) }));
@@ -454,9 +454,11 @@
   };
   let caption = $state(pickCaption());
 
-  // Bakes the white polaroid border + caption into a fixed
+  const LOGO = "/img/demo/camwithnkob/nkobxleftovers.png";
+
+  // Bakes the white polaroid border + logo into a fixed
   // 1080x1080 PNG; the feed is cover-cropped into the photo window.
-  function buildFramedCapture(): Promise<Blob | null> {
+  async function buildFramedCapture(): Promise<Blob | null> {
     const w = 1080;
     const h = 1080;
     const border = 40;
@@ -480,14 +482,14 @@
       border, border, pw, ph
     );
 
-    ctx.fillStyle = "#333";
-    ctx.font = "600 56px system-ui, -apple-system, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    // shrink long captions to fit inside the border
-    const size = Math.min(56, (56 * pw) / ctx.measureText(caption).width);
-    ctx.font = `600 ${size}px system-ui, -apple-system, sans-serif`;
-    ctx.fillText(caption, w / 2, h - bottom / 2);
+    // the event logo replaces the caption, centred in the bottom border
+    const logo = new Image();
+    logo.src = LOGO;
+    await logo.decode();
+    const k = Math.min((pw * 0.7) / logo.naturalWidth, (bottom - 30) / logo.naturalHeight);
+    const lw = logo.naturalWidth * k;
+    const lh = logo.naturalHeight * k;
+    ctx.drawImage(logo, (w - lw) / 2, h - bottom / 2 - lh / 2, lw, lh);
 
     return new Promise((res) => out.toBlob(res, "image/png"));
   }
@@ -495,7 +497,9 @@
   // per-kiosk capture folder, set via /k/<id> → ?kiosk=<id>
   const kiosk = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("kiosk");
   const kioskDir = kiosk ? `${kiosk}/` : "";
-  const kioskQuery = kiosk ? `&kiosk=${kiosk}` : "";
+  const EVENT = "leftovers"; // this run's photos live apart from the older Nkob ones, under _events/leftovers/
+  const EVENT_Q = typeof location !== "undefined" && location.search ? `&event=${EVENT}` : `?event=${EVENT}`;
+  const kioskQuery = (kiosk ? `&kiosk=${kiosk}` : "") + `&event=${EVENT}`;
 
   let reserved: Promise<string> = Promise.resolve(newCaptureId());
 
@@ -514,7 +518,7 @@
       r.readAsDataURL(blob);
     });
     // ponytail: no retry; a failed upload leaves a QR to a missing photo. Queue + retry if connections drop for long
-    await fetch("/api/save-capture" + location.search, {
+    await fetch("/api/save-capture" + location.search + EVENT_Q, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ image: dataUrl, meta: { pose: poseIdx }, id }),
@@ -624,13 +628,13 @@
   <button onclick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}>⛶ Fullscreen</button>
   <button class="snap" onclick={() => setStage("snapped")}>📷 Snap + preview</button>
   {#if savedPhotoId}
-    <a href={`/photo?id=${savedPhotoId}`} target="_blank">View saved photo</a>
+    <a href={`/photo?id=${savedPhotoId}${kioskQuery}`} target="_blank">View saved photo</a>
   {/if}
 </aside>
 
 <div class="preview-frame">
   <canvas bind:this={previewCanvas} class="preview"></canvas>
-  <div class="preview-caption">{caption}</div>
+  <div class="preview-caption"><img class="preview-logo" src={LOGO} alt="" /></div>
 </div>
 
 {#if capturedSrc}
@@ -853,6 +857,11 @@
     display: block;
     width: 100%;
     height: auto;
+  }
+  .preview-logo {
+    max-width: 70%;
+    max-height: 96px;
+    object-fit: contain;
   }
   .preview-caption {
     position: absolute;

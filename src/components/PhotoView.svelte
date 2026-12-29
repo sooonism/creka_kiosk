@@ -15,8 +15,8 @@
   }
   let visible = $state(false);
 
-  const waCaption = `${sponsor ? `Presented by ${sponsor}. ` : ''}${skin?.caption ?? 'Group photo with dururu of @nkob.official, by @creka_community.'}`;
-  const igCaption = `${waCaption}\n${skin?.hashtags ?? '#NKOB #A4ArtFair #GMBB #NokiiStudio #Dururu #creka_kiosk'}`; // WhatsApp gets the same line without the hashtags
+  const waCaption = `${sponsor ? `Presented by ${sponsor}. ` : ''}${skin?.caption ?? 'Group photo with dururu of @nkob.official at the NKOB x Leftovers event, by @creka_community.'}`;
+  const igCaption = `${waCaption}\n${skin?.hashtags ?? '#NKOB'}`; // WhatsApp gets the same line without the hashtags
 
   let copied = $state<boolean | null>(null);
 
