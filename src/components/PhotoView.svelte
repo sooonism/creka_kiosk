@@ -8,10 +8,10 @@
   let amount = $state(5);
   let src = $state<string | null>(null);
   let notFound = $state(false);
-  // the QR is shown before the photo finishes uploading: retry for a minute before giving up
+  // the QR is shown before the photo finishes uploading, and a venue uplink can take minutes: retry for 5 before giving up
   let tries = 0;
   function retry() {
-    if (tries++ >= 20) return (notFound = true);
+    if (tries++ >= 100) return (notFound = true);
     setTimeout(() => (src = src!.split('?')[0] + '?r=' + tries), 3000);
   }
   let visible = $state(false);
@@ -145,11 +145,12 @@
     const kiosk = q.get('kiosk');
     const ev = q.get('event') ? `_events/${q.get('event')}/` : '';
     src = id ? `/captures/demo/camwithnkob/${ev}${kiosk ? kiosk + '/' : ''}${id}.png` : null;
-    if (src) {
-      const t = setTimeout(() => (visible = true), 1000);
-      return () => clearTimeout(t);
-    }
   });
+  // slide the photo in only once it has actually loaded, not a broken image while the upload is still landing
+  function loaded() {
+    if (canDoodle) sizeDoodle();
+    visible = true;
+  }
 </script>
 
 {#if sponsor}
@@ -193,8 +194,9 @@
   {:else if notFound}
     <p>No photo found for that id.</p>
   {:else}
+    {#if !visible}<p>Your photo is on its way…</p>{/if}
     <div class="photo" class:show={visible}>
-      <img bind:this={img} {src} alt="Captured" onload={canDoodle ? sizeDoodle : null} onerror={retry} />
+      <img bind:this={img} {src} alt="Captured" onload={loaded} onerror={retry} />
       {#if canDoodle}<canvas
         bind:this={doodle}
         onpointerdown={down}

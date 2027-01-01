@@ -73,12 +73,8 @@
   let savedPhotoId = $state<string | null>(null);
   let qrSrc = $state<string | null>(null);
 
-  $effect(() => {
-    if (!savedPhotoId) return;
-    QRCode.toDataURL(`${location.origin}/events/gamedexs/photo?id=${savedPhotoId}${kioskQuery}&s=qr`, { margin: 1, width: 400 }).then(
-      (url) => (qrSrc = url)
-    );
-  });
+  const photoQr = (id: string) =>
+    QRCode.toDataURL(`${location.origin}/events/gamedexs/photo?id=${id}${kioskQuery}&s=qr`, { margin: 1, width: 400 });
 
 
   // Kiosk flow: idle -> waking -> greet -> reveal -> countdown -> snapped -> waking (idle if the face left)
@@ -220,7 +216,7 @@
   async function latestShot(id: string) {
     const src = await preload(thumbUrl(id));
     if (!src) return null;
-    const qr = await QRCode.toDataURL(`${location.origin}/events/gamedexs/photo?id=${id}${kioskQuery}&s=qr`, { margin: 1, width: 400 });
+    const qr = await photoQr(id);
     return { id, src, qr, r: rand(-8, 8) };
   }
   // a new shot joins only once its polaroid has slid away: the oldest slides out left, the others shift, it slides in right
@@ -240,14 +236,24 @@
   // safety net (page reload, a missed upload): re-sync with the server on idle/waking
   $effect(() => {
     if (stage !== "idle" && stage !== "waking") return;
+    let alive = true;
+    let t: any;
     (async () => {
-      const all: string[] = await fetch("/api/captures" + location.search + EVENT_Q).then((r) => r.json()).catch(() => []);
+      let all: string[] = [];
+      while (alive && !all.length) {
+        all = await fetch("/api/captures" + location.search + EVENT_Q).then((r) => r.json()).catch(() => []);
+        if (!all.length) await new Promise((r) => (t = setTimeout(r, 15000))); // slow/offline: retry, don't sit empty until the next visitor
+      }
       const ids = all.slice(0, 3).reverse();
-      if (!ids.length || ids.join() === latestShots.map((s) => s.id).join()) return; // offline or unchanged: keep what's shown
+      if (!alive || ids.join() === latestShots.map((s) => s.id).join()) return; // unchanged: keep what's shown
       const keep = new Map(latestShots.map((s) => [s.id, s]));
       const shots = await Promise.all(ids.map((id) => keep.get(id) ?? latestShot(id)));
       latestShots = shots.filter((x) => x !== null);
     })();
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
   });
   $effect(() => {
     if (stage !== "idle") return;
@@ -319,8 +325,8 @@
       stageTimer = setTimeout(() => setStage("countdown"), 3000); // 1s overlay slide + 2s pause
     } else if (next === "countdown") {
       count = 5;
-      // reserve the photo link now so its QR needs nothing from the network once the shot is taken; offline -> mint locally
-      reserved = fetch("/api/reserve-capture", { method: "POST" }).then((r) => r.json()).then((d) => d.id as string).catch(newCaptureId);
+      // mint the photo id and build its QR on the Pi now: once the shot is taken nothing waits on the (slow) network
+      reserveId();
       countTimer = setInterval(() => {
         if (--count <= 0) setStage("snapped");
       }, 1000);
@@ -443,7 +449,7 @@
   async function captureNow() {
     if (!previewCanvas) return;
     drawPreview(); // reads nkob's position, so it must run now, not after the encode
-    const blob = await buildFramedCapture(); // PNG encode is async: the flash and countdown never stall on it
+    const blob = await buildFramedCapture(); // the encode is async: the flash and countdown never stall on it
     if (!blob) return;
     polaroidGone = false;
     if (capturedSrc) URL.revokeObjectURL(capturedSrc);
@@ -484,7 +490,7 @@
   const LOGO = TOP_LOGO;
 
   // Bakes the white polaroid border + logo into a fixed
-  // 1080x1080 PNG; the feed is cover-cropped into the photo window.
+  // 1080x1080 JPEG (small enough for a slow uplink); the feed is cover-cropped into the photo window.
   async function buildFramedCapture(): Promise<Blob | null> {
     const w = 1080;
     const h = 1080;
@@ -518,7 +524,7 @@
     const lh = logo.naturalHeight * k;
     ctx.drawImage(logo, (w - lw) / 2, h - bottom / 2 - lh / 2, lw, lh);
 
-    return new Promise((res) => out.toBlob(res, "image/png"));
+    return new Promise((res) => out.toBlob(res, "image/jpeg", 0.9));
   }
 
   // per-kiosk capture folder, set via /k/<id> → ?kiosk=<id>
@@ -528,24 +534,25 @@
   const EVENT_Q = typeof location !== "undefined" && location.search ? `&event=${EVENT}` : `?event=${EVENT}`;
   const kioskQuery = (kiosk ? `&kiosk=${kiosk}` : "") + `&event=${EVENT}`;
 
-  let reserved: Promise<string> = Promise.resolve(newCaptureId());
+  let reserved = { id: newCaptureId(), qr: null as Promise<string> | null };
+  const reserveId = () => {
+    const id = newCaptureId(); // same '<date>/<uuid>' the server would mint, so no round trip
+    reserved = { id, qr: photoQr(id) };
+  };
 
   async function saveCapture(blob: Blob) {
-    // the id was reserved at countdown start, so the QR appears at once; the upload (slow on a bad connection) finishes in the background
-    const id = await reserved;
-    reserved = Promise.resolve(newCaptureId()); // a capture with no countdown (debug) never reuses this id
+    const { id, qr } = reserved;
+    reserveId(); // a capture with no countdown (debug) never reuses this id
     savedPhotoId = id;
-    const dataUrl = await new Promise<string>((res) => {
-      const r = new FileReader();
-      r.onload = () => res(r.result as string);
-      r.readAsDataURL(blob);
-    });
-    // ponytail: no retry; a failed upload leaves a QR to a missing photo. Queue + retry if connections drop for long
-    await fetch("/api/save-capture" + location.search + EVENT_Q, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image: dataUrl, meta: { pose: poseIdx }, id }),
-    }).catch(() => {});
+    qrSrc = await (qr ?? photoQr(id));
+    // raw jpeg (~200KB, the server stores it as png): the venue uplink can be a few KB/s.
+    // Retried with backoff because the QR is already out; ponytail: lost on a page reload, persist to IndexedDB if that bites
+    const url = "/api/save-capture" + location.search + EVENT_Q + `&id=${encodeURIComponent(id)}&pose=${poseIdx}`;
+    for (let i = 0, wait = 3000; i < 30; i++, wait = Math.min(wait * 2, 30000)) {
+      const ok = await fetch(url, { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: blob }).then((r) => r.ok, () => false);
+      if (ok) break;
+      await new Promise((r) => setTimeout(r, wait));
+    }
     pendingShot = await latestShot(id); // the thumbnail exists once the upload has landed
   }
 </script>
