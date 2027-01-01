@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
+  import { flip } from "svelte/animate";
+  import { fly } from "svelte/transition";
   import QRCode from "qrcode";
   import { newCaptureId } from "../lib/capture-id";
   import { preload } from "../lib/preload";
@@ -221,6 +223,21 @@
     const qr = await QRCode.toDataURL(`${location.origin}/events/gamedexs/photo?id=${id}${kioskQuery}&s=qr`, { margin: 1, width: 400 });
     return { id, src, qr, r: rand(-8, 8) };
   }
+  // a new shot joins only once its polaroid has slid away: the oldest slides out left, the others shift, it slides in right
+  let pendingShot = $state<Awaited<ReturnType<typeof latestShot>>>(null);
+  let polaroidGone = $state(true);
+  $effect(() => {
+    if (capturedPhase !== "exiting") return;
+    const t = setTimeout(() => (polaroidGone = true), 3000); // .captured's 3s slide-out
+    return () => clearTimeout(t);
+  });
+  $effect(() => {
+    if (!pendingShot || !polaroidGone) return;
+    const shot = pendingShot;
+    pendingShot = null;
+    latestShots = [...latestShots.filter((s) => s.id !== shot.id), shot].slice(-3);
+  });
+  // safety net (page reload, a missed upload): re-sync with the server on idle/waking
   $effect(() => {
     if (stage !== "idle" && stage !== "waking") return;
     (async () => {
@@ -428,6 +445,7 @@
     drawPreview(); // reads nkob's position, so it must run now, not after the encode
     const blob = await buildFramedCapture(); // PNG encode is async: the flash and countdown never stall on it
     if (!blob) return;
+    polaroidGone = false;
     if (capturedSrc) URL.revokeObjectURL(capturedSrc);
     capturedSrc = URL.createObjectURL(blob);
     caption = pickCaption(caption);
@@ -528,6 +546,7 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ image: dataUrl, meta: { pose: poseIdx }, id }),
     }).catch(() => {});
+    pendingShot = await latestShot(id); // the thumbnail exists once the upload has landed
   }
 </script>
 
@@ -572,8 +591,8 @@
 </div>
 
 <div class="idle-latest" class:snap={stage === "snapped"}>
-  {#each latestShots as shot}
-    <div class="shot">
+  {#each latestShots as shot (shot.id)}
+    <div class="shot" animate:flip={{ duration: 1000 }} in:fly={{ x: "60vw", duration: 1000 }} out:fly={{ x: "-60vw", duration: 1000 }}>
       <img class="shot-qr" src={shot.qr} alt="Scan to get this photo" />
       <img src={shot.src} alt="Latest shot" style:transform="rotate({shot.r}deg)" onerror={fullSize} />
     </div>
