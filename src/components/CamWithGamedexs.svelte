@@ -15,8 +15,7 @@
   // /api/design (edited on /demo/camwithnkob/designer), the shipped images are the fallback when it's unreachable
   // GameDexs uses the MBS graphics (poses, cover, logo, bg) instead of the designer's; the logic is nkob's
   const IMG = "/img/demo/mbs";
-  const TOP_LOGO = "/img/demo/gamedexs/mbs-logo.png"; // header
-  const POLAROID_LOGO = `${IMG}/roundtable_logo.png`; // bottom border of the photo
+  const TOP_LOGO = "/img/demo/gamedexs/mbs-logo.png";
   let nkobPoses = $state([1, 2, 3, 4, 5].map((n) => `${IMG}/MBG-mascot-00${n}.png`));
   let bgUrl = $state(`${IMG}/bg.webp`);
   // designer's idle covers, alert (wake-up) cover and per-state positions (see /demo/camwithnkob/designer)
@@ -457,7 +456,7 @@
   };
   let caption = $state(pickCaption());
 
-  const LOGO = POLAROID_LOGO;
+  const LOGO = TOP_LOGO;
 
   // Bakes the white polaroid border + logo into a fixed
   // 1080x1080 PNG; the feed is cover-cropped into the photo window.
