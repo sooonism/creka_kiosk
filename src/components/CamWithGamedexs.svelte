@@ -15,7 +15,8 @@
   // /api/design (edited on /demo/camwithnkob/designer), the shipped images are the fallback when it's unreachable
   // GameDexs uses the MBS graphics (poses, cover, logo, bg) instead of the designer's; the logic is nkob's
   const IMG = "/img/demo/mbs";
-  const TOP_LOGO = `${IMG}/roundtable_logo.png`;
+  const TOP_LOGO = "/img/demo/gamedexs/mbs-logo.png"; // header
+  const POLAROID_LOGO = `${IMG}/roundtable_logo.png`; // bottom border of the photo
   let nkobPoses = $state([1, 2, 3, 4, 5].map((n) => `${IMG}/MBG-mascot-00${n}.png`));
   let bgUrl = $state(`${IMG}/bg.webp`);
   // designer's idle covers, alert (wake-up) cover and per-state positions (see /demo/camwithnkob/designer)
@@ -212,9 +213,21 @@
   };
   let idleShots = $state<{ src: string; r: number }[]>([]);
   let idleShow = $state(false);
-  // bottom row while idle: the latest 3 shots, static, each with the QR to claim it
+  // bottom row, in every stage: the latest 3 shots (oldest left), each with the QR to claim it.
+  // Loaded once at start and only changed when a new photo has been saved.
   let latestShots = $state<{ src: string; qr: string; r: number }[]>([]);
-  let latestShow = $state(false);
+  const thumbUrl = (id: string) => `/captures/demo/camwithnkob/_events/${EVENT}/${kioskDir}${id}.thumb.jpg`;
+  async function latestShot(id: string) {
+    const src = await preload(thumbUrl(id));
+    if (!src) return null;
+    const qr = await QRCode.toDataURL(`${location.origin}/events/gamedexs/photo?id=${id}${kioskQuery}&s=qr`, { margin: 1, width: 400 });
+    return { src, qr, r: rand(-8, 8) };
+  }
+  onMount(async () => {
+    const ids: string[] = await fetch("/api/captures" + location.search + EVENT_Q).then((r) => r.json()).catch(() => []);
+    const shots = await Promise.all(ids.slice(0, 3).reverse().map(latestShot));
+    if (!latestShots.length) latestShots = shots.filter((x) => x !== null);
+  });
   $effect(() => {
     if (stage !== "idle") return;
     let alive = true;
@@ -227,17 +240,6 @@
         if (!ids.length) await wait(15000); // slow or empty: try again instead of staying blank until the next wake-up
       }
       while (alive && ids.length) {
-        if (!latestShow) {
-          const latest = await Promise.all(
-            ids.slice(0, 3).map(async (id) => ({
-              src: await preload(`/captures/demo/camwithnkob/_events/${EVENT}/${kioskDir}${id}.thumb.jpg`),
-              qr: await QRCode.toDataURL(`${location.origin}/events/gamedexs/photo?id=${id}${kioskQuery}&s=qr`, { margin: 1, width: 400 }),
-            }))
-          );
-          if (!alive) return;
-          latestShots = latest.filter((s) => s.src).map((s) => ({ src: s.src!, qr: s.qr, r: rand(-8, 8) }));
-          latestShow = true;
-        }
         // top row loops: fade in only once all of them have loaded, so a slow connection never shows blank polaroids
         const loaded = await Promise.all(
           [...ids].sort(() => Math.random() - 0.5).slice(0, 3).map((id) => preload(`/captures/demo/camwithnkob/_events/${EVENT}/${kioskDir}${id}.thumb.jpg`))
@@ -255,7 +257,6 @@
       alive = false;
       clearTimeout(t);
       idleShow = false;
-      latestShow = false;
     };
   });
 
@@ -456,7 +457,7 @@
   };
   let caption = $state(pickCaption());
 
-  const LOGO = TOP_LOGO;
+  const LOGO = POLAROID_LOGO;
 
   // Bakes the white polaroid border + logo into a fixed
   // 1080x1080 PNG; the feed is cover-cropped into the photo window.
@@ -525,6 +526,8 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ image: dataUrl, meta: { pose: poseIdx }, id }),
     }).catch(() => {});
+    const shot = await latestShot(id); // the thumbnail exists once the upload has landed
+    if (shot) latestShots = [...latestShots, shot].slice(-3);
   }
 </script>
 
@@ -566,7 +569,7 @@
   <div class="cover-text">{stage === "greet" || stage === "waking" ? (alertCfg.img ? alertCfg.message : stage === "greet" ? "hello!" : "waking up...") : "idling..."}</div>
 </div>
 
-<div class="idle-latest" class:show={latestShow}>
+<div class="idle-latest" class:show={capturedPhase !== "shown"}>
   {#each latestShots as shot}
     <div class="shot">
       <img src={shot.src} alt="Latest shot" style:transform="rotate({shot.r}deg)" onerror={fullSize} />
@@ -988,7 +991,7 @@
     border-radius: 4px;
   }
   .idle-latest .shot-qr {
-    width: 7vw;
+    width: 9.1vw;
     padding: 0.6vw;
     background: #fff;
   }
@@ -1033,7 +1036,7 @@
     gap: 1vh;
   }
   .recent .shot-qr {
-    width: 7vw;
+    width: 9.1vw;
     padding: 0.6vw;
     border-radius: 6px;
     background: #fff;

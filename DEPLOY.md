@@ -123,5 +123,5 @@ Worked out on the Zero 3W (`orangepi-1`, 2026-11-04). `<ip>` = LAN IP, `<id>` = 
 - Photobooth only (no lovewall). `src/pages/events/gamedexs/`: `/events/gamedexs` (hub), `/photobooth` (`CamWithGamedexs`), `/photo` (PhotoView with a skin).
 - `CamWithGamedexs` = latest `CamWithNkob` logic (copied; designer positions, idle fade, etc.) with the MBS graphics hardcoded (poses, cover, bg, roundtable logo from `/img/demo/mbs/`); it does not read `/api/design`. Photos in `_events/gamedexs/`, localStorage `gamedexs-*`, QR to `/events/gamedexs/photo`.
 - To change the art: `IMG`/`TOP_LOGO` at the top of `CamWithGamedexs.svelte` and `IMG` in `photo.astro`.
-- `/photo` page: no doodle, two placeholder link banners under the share buttons (`public/img/demo/gamedexs/*-link.svg` -> malaysiaboardgameshow.com, gamedexs.com); PhotoView skin flags `doodle: false` and `links`.
+- `/photo` page: no doodle, two link banners under the share buttons (`public/img/demo/gamedexs/gamedexs-link.png`, `mbgs-link.jpg` -> malaysiaboardgameshow.com, gamedexs.com); PhotoView skin flags `doodle: false` and `links`.
 - Kiosk: register in `/admin/dashboard` with module `/events/gamedexs/photobooth`, then `bash deploy.sh`.

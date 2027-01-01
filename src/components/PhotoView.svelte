@@ -281,9 +281,9 @@
     justify-content: center;
   }
   .links img {
-    height: 56px;
-    max-width: 42vw;
-    object-fit: contain;
+    width: min(44vw, 240px);
+    height: auto;
+    border-radius: 8px;
     display: block;
   }
   .tools {
