@@ -65,7 +65,6 @@
   let flashOpacity = $state(0);
   let flashTransitioning = $state(false);
   let capturedSrc = $state<string | null>(null);
-  let recentShots = $state<{ src: string; qr: string | null }[]>([]); // latest 3, shown along the bottom on snapped
   let capturedPhase = $state<"hidden" | "shown" | "exiting">("hidden");
   let capturedInstant = $state(false);
   let capturedExitTimer: any = null;
@@ -212,20 +211,26 @@
   };
   let idleShots = $state<{ src: string; r: number }[]>([]);
   let idleShow = $state(false);
-  // bottom row, in every stage: the latest 3 shots (oldest left), each with the QR to claim it.
-  // Loaded once at start and only changed when a new photo has been saved.
-  let latestShots = $state<{ src: string; qr: string; r: number }[]>([]);
+  // bottom row, always on screen: the latest 3 shots (oldest left), each with the QR to claim it.
+  // Re-fetched each time the flow enters idle or waking; left alone when the newest 3 haven't changed.
+  let latestShots = $state<{ id: string; src: string; qr: string; r: number }[]>([]);
   const thumbUrl = (id: string) => `/captures/demo/camwithnkob/_events/${EVENT}/${kioskDir}${id}.thumb.jpg`;
   async function latestShot(id: string) {
     const src = await preload(thumbUrl(id));
     if (!src) return null;
     const qr = await QRCode.toDataURL(`${location.origin}/events/gamedexs/photo?id=${id}${kioskQuery}&s=qr`, { margin: 1, width: 400 });
-    return { src, qr, r: rand(-8, 8) };
+    return { id, src, qr, r: rand(-8, 8) };
   }
-  onMount(async () => {
-    const ids: string[] = await fetch("/api/captures" + location.search + EVENT_Q).then((r) => r.json()).catch(() => []);
-    const shots = await Promise.all(ids.slice(0, 3).reverse().map(latestShot));
-    if (!latestShots.length) latestShots = shots.filter((x) => x !== null);
+  $effect(() => {
+    if (stage !== "idle" && stage !== "waking") return;
+    (async () => {
+      const all: string[] = await fetch("/api/captures" + location.search + EVENT_Q).then((r) => r.json()).catch(() => []);
+      const ids = all.slice(0, 3).reverse();
+      if (!ids.length || ids.join() === latestShots.map((s) => s.id).join()) return; // offline or unchanged: keep what's shown
+      const keep = new Map(latestShots.map((s) => [s.id, s]));
+      const shots = await Promise.all(ids.map((id) => keep.get(id) ?? latestShot(id)));
+      latestShots = shots.filter((x) => x !== null);
+    })();
   });
   $effect(() => {
     if (stage !== "idle") return;
@@ -282,6 +287,7 @@
     clearInterval(countTimer);
     if (next !== "snapped") {
       fadeFlash();
+      clearTimeout(capturedExitTimer); // a pending 2s slide-in would otherwise land after we left and stay (debug has no hold timer)
       if (capturedPhase === "shown") capturedPhase = "exiting"; // lets the polaroid leave when you jump away in debug
     }
     stage = next;
@@ -422,11 +428,9 @@
     drawPreview(); // reads nkob's position, so it must run now, not after the encode
     const blob = await buildFramedCapture(); // PNG encode is async: the flash and countdown never stall on it
     if (!blob) return;
+    if (capturedSrc) URL.revokeObjectURL(capturedSrc);
     capturedSrc = URL.createObjectURL(blob);
     caption = pickCaption(caption);
-    const all = [...recentShots, { src: capturedSrc, qr: null }];
-    all.slice(0, -3).forEach((s) => URL.revokeObjectURL(s.src));
-    recentShots = all.slice(-3);
 
     if (capturedExitTimer) clearTimeout(capturedExitTimer);
     // snap instantly back to the above-top-right origin (no transition) in case
@@ -448,7 +452,7 @@
     }, 2000);
 
     qrSrc = null;
-    saveCapture(blob, capturedSrc);
+    saveCapture(blob);
   }
 
   // the preview shows the caption the next photo will get; re-rolled after every shot
@@ -508,15 +512,11 @@
 
   let reserved: Promise<string> = Promise.resolve(newCaptureId());
 
-  async function saveCapture(blob: Blob, image: string) {
+  async function saveCapture(blob: Blob) {
     // the id was reserved at countdown start, so the QR appears at once; the upload (slow on a bad connection) finishes in the background
     const id = await reserved;
     reserved = Promise.resolve(newCaptureId()); // a capture with no countdown (debug) never reuses this id
     savedPhotoId = id;
-    QRCode.toDataURL(`${location.origin}/events/gamedexs/photo?id=${id}${kioskQuery}&s=qr`, { margin: 1, width: 400 }).then((qr) => {
-      const shot = recentShots.find((s) => s.src === image);
-      if (shot) shot.qr = qr;
-    });
     const dataUrl = await new Promise<string>((res) => {
       const r = new FileReader();
       r.onload = () => res(r.result as string);
@@ -528,8 +528,6 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ image: dataUrl, meta: { pose: poseIdx }, id }),
     }).catch(() => {});
-    const shot = await latestShot(id); // the thumbnail exists once the upload has landed
-    if (shot) latestShots = [...latestShots, shot].slice(-3);
   }
 </script>
 
@@ -545,7 +543,9 @@
     paint={stage === "reveal" || stage === "countdown" || stage === "snapped" || mode === "debug"}
     onFaceCount={(count) => ((faceDetected = count > 0), (faceCount = count))}
     onFacePosition={(x, both) => {
-      if (!both) faceOnRight = x > 0.5; // people on both sides: stay on the current side
+      // people on both sides: stay on the current side. Frozen from the countdown on, so a shift
+      // doesn't swing the mascot across the frame with a flipped tilt mid-countdown or into the shot
+      if (!both && stage !== "countdown" && stage !== "snapped") faceOnRight = x > 0.5;
     }}
     {onFaceSize}
     live
@@ -571,7 +571,7 @@
   <div class="cover-text">{stage === "greet" || stage === "waking" ? (alertCfg.img ? alertCfg.message : stage === "greet" ? "hello!" : "waking up...") : "idling..."}</div>
 </div>
 
-<div class="idle-latest" class:show={capturedPhase !== "shown"} class:snap={stage === "snapped"}>
+<div class="idle-latest" class:snap={stage === "snapped"}>
   {#each latestShots as shot}
     <div class="shot">
       <img class="shot-qr" src={shot.qr} alt="Scan to get this photo" />
@@ -660,17 +660,6 @@
   </div>
 {/if}
 
-{#if recentShots.length}
-  <div class="recent" class:show={capturedPhase === "shown"} class:exiting={capturedPhase === "exiting"}>
-    {#each recentShots as shot}
-      <div class="shot">
-        {#if shot.qr}<img class="shot-qr" src={shot.qr} alt="Scan to get this photo" />{/if}
-        <img src={shot.src} alt="Recent shot" />
-      </div>
-    {/each}
-  </div>
-{/if}
-
 {#if qrSrc}
   <div class="qr" class:show={capturedPhase === "shown"} class:exiting={capturedPhase === "exiting"}>
     <img src={qrSrc} alt="Scan to get your photo" />
@@ -734,6 +723,9 @@
     max-width: 50%;
     max-height: 50%;
     transition: transform 500ms ease-in-out;
+  }
+  .slot img {
+    object-fit: contain; /* MBS poses have mixed aspect ratios; never stretch one into another's box */
   }
   .cover {
     position: fixed;
@@ -961,7 +953,7 @@
   }
   .idle-shots {
     position: fixed;
-    /* same row as .recent: its images sit above a QR (8.2vw + 1vh gap) */
+    /* same row as .idle-latest: its images sit above a QR (8.2vw + 1vh gap) */
     bottom: calc(8vh + 8.2vw);
     left: 50%;
     z-index: 35; /* above the idle cover (30), below the countdown (40) */
@@ -980,12 +972,7 @@
     display: flex;
     gap: 2vw;
     transform: translateX(-50%);
-    opacity: 0;
-    transition: opacity 1s ease;
     pointer-events: none;
-  }
-  .idle-latest.show {
-    opacity: 1;
   }
   .idle-latest.snap {
     z-index: 56; /* above the white flash (50) and the bg fading in over it (55) */
@@ -1016,45 +1003,11 @@
     border-radius: 4px;
     transition: none;
   }
-  .recent {
-    position: fixed;
-    bottom: 7vh;
-    left: 50%;
-    z-index: 60;
-    display: flex;
-    gap: 2vw;
-    transform: translate(-50%, 200%);
-    transition: transform 1s ease;
-    pointer-events: none;
-  }
-  .recent img {
-    width: 18vw;
-    max-width: none;
-    max-height: none;
-    border-radius: 4px;
-    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
-    transition: none;
-  }
   .shot {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 1vh;
-  }
-  .recent .shot-qr {
-    width: 10.9vw;
-    padding: 0.6vw;
-    border-radius: 6px;
-    background: #fff;
-    box-shadow: none;
-  }
-  .recent.show {
-    transform: translate(-50%, 0);
-    transition-delay: 3s; /* wait for the polaroid to land */
-  }
-  .recent.exiting {
-    transform: translate(-50%, 200%);
-    transition-delay: 0s;
   }
   .qr img {
     display: block;

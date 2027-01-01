@@ -137,14 +137,15 @@
     return () => clearTimeout(t);
   });
 
-  $effect(() => {
+  // onMount, not $effect: an effect that reads `src` re-ran on every retry, undoing the ?r= cache-buster
+  // (so a cached 404 never cleared) and sliding the photo back out every 3s
+  onMount(() => {
     const q = new URLSearchParams(location.search);
     const id = q.get('id');
     const kiosk = q.get('kiosk');
     const ev = q.get('event') ? `_events/${q.get('event')}/` : '';
     src = id ? `/captures/demo/camwithnkob/${ev}${kiosk ? kiosk + '/' : ''}${id}.png` : null;
     if (src) {
-      visible = false;
       const t = setTimeout(() => (visible = true), 1000);
       return () => clearTimeout(t);
     }
