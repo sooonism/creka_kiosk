@@ -571,8 +571,8 @@
 <div class="idle-latest" class:show={capturedPhase !== "shown"}>
   {#each latestShots as shot}
     <div class="shot">
-      <img src={shot.src} alt="Latest shot" style:transform="rotate({shot.r}deg)" onerror={fullSize} />
       <img class="shot-qr" src={shot.qr} alt="Scan to get this photo" />
+      <img src={shot.src} alt="Latest shot" style:transform="rotate({shot.r}deg)" onerror={fullSize} />
     </div>
   {/each}
 </div>
@@ -661,8 +661,8 @@
   <div class="recent" class:show={capturedPhase === "shown"} class:exiting={capturedPhase === "exiting"}>
     {#each recentShots as shot}
       <div class="shot">
-        <img src={shot.src} alt="Recent shot" />
         {#if shot.qr}<img class="shot-qr" src={shot.qr} alt="Scan to get this photo" />{/if}
+        <img src={shot.src} alt="Recent shot" />
       </div>
     {/each}
   </div>
