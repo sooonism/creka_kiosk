@@ -212,6 +212,9 @@
   };
   let idleShots = $state<{ src: string; r: number }[]>([]);
   let idleShow = $state(false);
+  // bottom row while idle: the latest 3 shots, static, each with the QR to claim it
+  let latestShots = $state<{ src: string; qr: string; r: number }[]>([]);
+  let latestShow = $state(false);
   $effect(() => {
     if (stage !== "idle") return;
     let alive = true;
@@ -224,9 +227,20 @@
         if (!ids.length) await wait(15000); // slow or empty: try again instead of staying blank until the next wake-up
       }
       while (alive && ids.length) {
-        // fade in only once all of them have loaded, so a slow connection never shows blank polaroids
+        if (!latestShow) {
+          const latest = await Promise.all(
+            ids.slice(0, 3).map(async (id) => ({
+              src: await preload(`/captures/demo/camwithnkob/_events/${EVENT}/${kioskDir}${id}.thumb.jpg`),
+              qr: await QRCode.toDataURL(`${location.origin}/events/gamedexs/photo?id=${id}${kioskQuery}&s=qr`, { margin: 1, width: 400 }),
+            }))
+          );
+          if (!alive) return;
+          latestShots = latest.filter((s) => s.src).map((s) => ({ src: s.src!, qr: s.qr, r: rand(-8, 8) }));
+          latestShow = true;
+        }
+        // top row loops: fade in only once all of them have loaded, so a slow connection never shows blank polaroids
         const loaded = await Promise.all(
-          [...ids].sort(() => Math.random() - 0.5).slice(0, 6).map((id) => preload(`/captures/demo/camwithnkob/_events/${EVENT}/${kioskDir}${id}.thumb.jpg`))
+          [...ids].sort(() => Math.random() - 0.5).slice(0, 3).map((id) => preload(`/captures/demo/camwithnkob/_events/${EVENT}/${kioskDir}${id}.thumb.jpg`))
         );
         if (!alive) return;
         idleShots = loaded.filter((s) => s).map((src) => ({ src: src!, r: rand(-8, 8) }));
@@ -241,6 +255,7 @@
       alive = false;
       clearTimeout(t);
       idleShow = false;
+      latestShow = false;
     };
   });
 
@@ -551,13 +566,16 @@
   <div class="cover-text">{stage === "greet" || stage === "waking" ? (alertCfg.img ? alertCfg.message : stage === "greet" ? "hello!" : "waking up...") : "idling..."}</div>
 </div>
 
-<div class="idle-shots" class:show={idleShow}>
-  {#each idleShots.slice(0, 3) as shot}
-    <img src={shot.src} alt="Past shot" style:transform="rotate({shot.r}deg)" onerror={fullSize} />
+<div class="idle-latest" class:show={latestShow}>
+  {#each latestShots as shot}
+    <div class="shot">
+      <img src={shot.src} alt="Latest shot" style:transform="rotate({shot.r}deg)" onerror={fullSize} />
+      <img class="shot-qr" src={shot.qr} alt="Scan to get this photo" />
+    </div>
   {/each}
 </div>
 <div class="idle-shots top" class:show={idleShow}>
-  {#each idleShots.slice(3) as shot}
+  {#each idleShots as shot}
     <img src={shot.src} alt="Past shot" style:transform="rotate({shot.r}deg)" onerror={fullSize} />
   {/each}
 </div>
@@ -947,6 +965,32 @@
     opacity: 0;
     transition: opacity 1s ease;
     pointer-events: none;
+  }
+  .idle-latest {
+    position: fixed;
+    bottom: 7vh;
+    left: 50%;
+    z-index: 35;
+    display: flex;
+    gap: 2vw;
+    transform: translateX(-50%);
+    opacity: 0;
+    transition: opacity 1s ease;
+    pointer-events: none;
+  }
+  .idle-latest.show {
+    opacity: 1;
+  }
+  .idle-latest img {
+    width: 18vw;
+    max-width: none;
+    max-height: none;
+    border-radius: 4px;
+  }
+  .idle-latest .shot-qr {
+    width: 7vw;
+    padding: 0.6vw;
+    background: #fff;
   }
   .idle-shots.top {
     bottom: auto;
