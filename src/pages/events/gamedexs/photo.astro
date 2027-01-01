@@ -1,0 +1,22 @@
+---
+import Layout from '../../../layouts/Layout.astro';
+import PhotoView from '../../../components/PhotoView.svelte';
+
+const IMG = '/img/demo/mbs'; // placeholder skin, swap for gamedexs art
+const skin = {
+  logo: `${IMG}/roundtable_logo.png`,
+  bg: `${IMG}/bg.webp`,
+  caption: 'Photo at GameDexs, by @creka_community.',
+  hashtags: '#GameDexs #creka_kiosk',
+  doodle: false,
+  // placeholder banners, swap the imgs for the real ones
+  links: [
+    { href: 'https://malaysiaboardgameshow.com', img: '/img/demo/gamedexs/mbgs-link.svg', alt: 'Malaysia Board Game Show' },
+    { href: 'https://gamedexs.com', img: '/img/demo/gamedexs/gamedexs-link.svg', alt: 'GameDexs' },
+  ],
+};
+---
+
+<Layout powered={false}>
+  <PhotoView {skin} client:load />
+</Layout>

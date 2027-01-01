@@ -1,0 +1,16 @@
+---
+import Layout from '../../../layouts/Layout.astro';
+import CamWithGamedexs from '../../../components/CamWithGamedexs.svelte';
+import nkob from '../../../assets/nkob.png';
+---
+
+<Layout>
+  <CamWithGamedexs src={nkob.src} client:load />
+</Layout>
+
+<style is:global>
+  /* light backdrop: always the black Qiosk logo, 20px further from the right edge */
+  .powered { right: 32px !important; }
+  .powered .pw-w { display: none !important; }
+  .powered .pw-b { display: block !important; }
+</style>

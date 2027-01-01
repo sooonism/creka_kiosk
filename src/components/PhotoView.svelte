@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   // skin: another event's branding (logo, background, share captions); unset = the Nkob page
-  let { sponsor = null, donate = false, skin = null }: { sponsor?: string | null; donate?: boolean; skin?: { logo: string; bg: string; caption: string; hashtags: string } | null } = $props(); // sponsor: brand overlay while the photo slides in; donate: dummy donate popup once it lands
+  let { sponsor = null, donate = false, skin = null }: { sponsor?: string | null; donate?: boolean; skin?: { logo: string; bg: string; caption: string; hashtags: string; doodle?: boolean; links?: { href: string; img: string; alt: string }[] } | null } = $props(); // sponsor: brand overlay while the photo slides in; donate: dummy donate popup once it lands
+  const canDoodle = skin?.doodle !== false; // a skin can switch the doodle layer off
   let donateOpen = $state(true);
   let thanksOpen = $state(false);
   let amount = $state(5);
@@ -119,11 +120,11 @@
   // photo + doodle flattened into one PNG
   async function photoFile() {
     const c = document.createElement('canvas');
-    c.width = doodle!.width;
-    c.height = doodle!.height;
+    c.width = img!.naturalWidth;
+    c.height = img!.naturalHeight;
     const ctx = c.getContext('2d')!;
     ctx.drawImage(img!, 0, 0);
-    ctx.drawImage(doodle!, 0, 0);
+    if (canDoodle) ctx.drawImage(doodle!, 0, 0);
     const blob = await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/png'));
     return new File([blob], 'creka.png', { type: 'image/png' });
   }
@@ -192,24 +193,29 @@
     <p>No photo found for that id.</p>
   {:else}
     <div class="photo" class:show={visible}>
-      <img bind:this={img} {src} alt="Captured" onload={sizeDoodle} onerror={retry} />
-      <canvas
+      <img bind:this={img} {src} alt="Captured" onload={canDoodle ? sizeDoodle : null} onerror={retry} />
+      {#if canDoodle}<canvas
         bind:this={doodle}
         onpointerdown={down}
         onpointermove={move}
         onpointerup={() => (drawing = false)}
         onpointercancel={() => (drawing = false)}
       ></canvas>
-      {#if !hinted}<span class="hint">✏️ Doodle on me!</span>{/if}
+      {#if !hinted}<span class="hint">✏️ Doodle on me!</span>{/if}{/if}
     </div>
     {#if visible}
-      <div class="tools">
+      {#if canDoodle}<div class="tools">
         <input type="color" bind:value={color} aria-label="Doodle color" />
         <button class="share clear" onclick={sizeDoodle}>Clear</button>
-      </div>
+      </div>{/if}
       <button class="share" onclick={shareToWA}>Share via WhatsApp</button>
       <button class="share ig" onclick={shareToIG}>Share to Instagram</button>
       <button class="share clear" onclick={savePhoto}>Save photo</button>
+      {#if skin?.links}
+        <div class="links">
+          {#each skin.links as l}<a href={l.href} target="_blank" rel="noopener"><img src={l.img} alt={l.alt} /></a>{/each}
+        </div>
+      {/if}
       {#if copied !== null}
         <p class="caption-note">{copied ? 'Caption copied. Paste it in Instagram:' : 'Copy this caption:'} {igCaption}</p>
       {/if}
@@ -268,6 +274,17 @@
     color: #fff;
     font: 600 13px system-ui, -apple-system, sans-serif;
     pointer-events: none; /* let strokes through */
+  }
+  .links {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+  }
+  .links img {
+    height: 56px;
+    max-width: 42vw;
+    object-fit: contain;
+    display: block;
   }
   .tools {
     display: flex;
