@@ -990,7 +990,7 @@
     border-radius: 4px;
   }
   .idle-latest .shot-qr {
-    width: 9.1vw;
+    width: 10.9vw;
     padding: 0.6vw;
     background: #fff;
   }
@@ -1035,7 +1035,7 @@
     gap: 1vh;
   }
   .recent .shot-qr {
-    width: 9.1vw;
+    width: 10.9vw;
     padding: 0.6vw;
     border-radius: 6px;
     background: #fff;

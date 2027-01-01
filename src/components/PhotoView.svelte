@@ -208,9 +208,11 @@
         <input type="color" bind:value={color} aria-label="Doodle color" />
         <button class="share clear" onclick={sizeDoodle}>Clear</button>
       </div>{/if}
-      <button class="share" onclick={shareToWA}>Share via WhatsApp</button>
-      <button class="share ig" onclick={shareToIG}>Share to Instagram</button>
-      <button class="share clear" onclick={savePhoto}>Save photo</button>
+      <div class="actions" class:row={!!skin}>
+        <button class="share" onclick={shareToWA}>{skin ? 'WhatsApp' : 'Share via WhatsApp'}</button>
+        <button class="share ig" onclick={shareToIG}>{skin ? 'Instagram' : 'Share to Instagram'}</button>
+        <button class="share clear" onclick={savePhoto}>{skin ? 'Save' : 'Save photo'}</button>
+      </div>
       {#if skin?.links}
         <div class="links">
           {#each skin.links as l}<a href={l.href} target="_blank" rel="noopener"><img src={l.img} alt={l.alt} /></a>{/each}
@@ -274,6 +276,16 @@
     color: #fff;
     font: 600 13px system-ui, -apple-system, sans-serif;
     pointer-events: none; /* let strokes through */
+  }
+  .actions {
+    display: contents; /* plain page: the buttons stay in the page's own column */
+  }
+  .actions.row {
+    display: flex; /* event skins: WhatsApp, Instagram, Save on one line */
+    gap: 8px;
+  }
+  .actions.row .share {
+    padding: 10px 14px;
   }
   .links {
     display: flex;
