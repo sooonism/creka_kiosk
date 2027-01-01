@@ -302,7 +302,7 @@
         if (--count <= 0) setStage("snapped");
       }, 1000);
     } else if (next === "snapped") {
-      stageTimer = setTimeout(() => setStage("waking"), 23000); // 20s hold + 3s slide-out, then fade into waking
+      stageTimer = setTimeout(() => setStage("waking"), 25000); // 2s whiteout + 20s hold + 3s slide-out, then fade into waking
     }
   }
 
@@ -433,16 +433,19 @@
     // it's mid-exit from a previous capture, then let the next frame animate in
     capturedInstant = true;
     capturedPhase = "hidden";
-    requestAnimationFrame(() => {
+    // white holds 1s, fades out 1s (the bg-snap fade-in), and only then does the polaroid slide in
+    capturedExitTimer = setTimeout(() => {
       requestAnimationFrame(() => {
-        capturedInstant = false;
-        capturedPhase = "shown";
-        // 20s on screen (3s slide-in included), then slide out
-        if (mode !== "debug") capturedExitTimer = setTimeout(() => {
-          capturedPhase = "exiting";
-        }, 20000);
+        requestAnimationFrame(() => {
+          capturedInstant = false;
+          capturedPhase = "shown";
+          // 20s on screen (3s slide-in included), then slide out
+          if (mode !== "debug") capturedExitTimer = setTimeout(() => {
+            capturedPhase = "exiting";
+          }, 20000);
+        });
       });
-    });
+    }, 2000);
 
     qrSrc = null;
     saveCapture(blob, capturedSrc);
@@ -568,7 +571,7 @@
   <div class="cover-text">{stage === "greet" || stage === "waking" ? (alertCfg.img ? alertCfg.message : stage === "greet" ? "hello!" : "waking up...") : "idling..."}</div>
 </div>
 
-<div class="idle-latest" class:show={capturedPhase !== "shown"}>
+<div class="idle-latest" class:show={capturedPhase !== "shown"} class:snap={stage === "snapped"}>
   {#each latestShots as shot}
     <div class="shot">
       <img class="shot-qr" src={shot.qr} alt="Scan to get this photo" />
@@ -702,6 +705,7 @@
   .bg-snap.show {
     opacity: 1;
     transition-duration: 1s;
+    transition-delay: 1s; /* the flash stays fully white for 1s first */
   }
   .livecam {
     position: fixed;
@@ -982,6 +986,9 @@
   }
   .idle-latest.show {
     opacity: 1;
+  }
+  .idle-latest.snap {
+    z-index: 56; /* above the white flash (50) and the bg fading in over it (55) */
   }
   .idle-latest img {
     width: 18vw;
